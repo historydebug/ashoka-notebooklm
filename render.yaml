@@ -1,0 +1,15 @@
+services:
+  - type: web
+    name: ashoka-notebooklm
+    env: python
+    plan: free
+    buildCommand: pip install -r requirements.txt
+    startCommand: uvicorn app:app --host 0.0.0.0 --port $PORT
+    envVars:
+      - key: NOTEBOOK_ID
+        value: df326868-f8a1-4ff3-9c4d-df537c70bc91
+      - key: MAX_PER_HOUR_PER_IP
+        value: "10"
+      # NOTEBOOKLM_AUTH_JSON: Render Dashboard me Secret env var banao,
+      # value me apne PC ki ~/.notebooklm/storage_state.json file ka
+      # poora content paste karo. Ye GitHub me KABHI mat dalo.

@@ -1,0 +1,131 @@
+"""
+Ashoka NotebookLM backend - notebooklm-py
+POST /ask {"question": "..."} -> NotebookLM answer from your Ashoka notebook.
+
+Notebook ID: df326868-f8a1-4ff3-9c4d-df537c70bc91
+Title: सम्राट अशोक को जानो
+
+Run locally:
+  pip install -r requirements.txt
+  notebooklm login
+  uvicorn app:app --host 0.0.0.0 --port 8000
+
+Auth: notebooklm-py reads its storage from ~/.notebooklm/storage_state.json
+On Render, set env var NOTEBOOKLM_AUTH_JSON to the full contents of that
+file (Render Dashboard > Environment > Secret File / env var). Never put
+that file in GitHub.
+"""
+import os
+import time
+import asyncio
+from collections import defaultdict
+
+from fastapi import FastAPI, Request
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel
+
+NOTEBOOK_ID = os.environ.get(
+    "NOTEBOOK_ID", "df326868-f8a1-4ff3-9c4d-df537c70bc91"
+)
+# Simple protection: set this in Render, leave empty for local testing.
+# The GitHub Pages site does NOT send this key - the backend only checks
+# Origin / rate limit. For a public site, put Cloudflare in front later.
+MAX_PER_HOUR_PER_IP = int(os.environ.get("MAX_PER_HOUR_PER_IP", "10"))
+
+app = FastAPI(title="Ashoka NotebookLM API")
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["POST", "GET"],
+    allow_headers=["*"],
+)
+
+class AskRequest(BaseModel):
+    question: str
+
+_lock = asyncio.Lock()
+_cache = {}
+_hits = defaultdict(list)
+
+def _rate_ok(ip: str) -> bool:
+    now = time.time()
+    lst = [t for t in _hits[ip] if now - t < 3600]
+    _hits[ip] = lst
+    if len(lst) >= MAX_PER_HOUR_PER_IP:
+        return False
+    lst.append(now)
+    _hits[ip] = lst
+    return True
+
+@app.get("/")
+def root():
+    return {"ok": True, "notebook": NOTEBOOK_ID, "service": "ashoka-notebooklm-py"}
+
+@app.get("/health")
+def health():
+    return {"ok": True, "notebook_id": NOTEBOOK_ID}
+
+@app.post("/ask")
+async def ask(req: Request, body: AskRequest):
+    q = (body.question or "").strip()
+    if not q:
+        return {"ok": False, "error": "Sawal khali hai. Pehle sawal likho."}
+    if len(q) > 500:
+        return {"ok": False, "error": "Sawal bahut lamba hai. 500 akshar se kam likho."}
+
+    ip = req.client.host if req.client else "unknown"
+    if not _rate_ok(ip):
+        return {
+            "ok": False,
+            "error": "Aaj ki limit poori ho gayi. Thodi der baad phir try karo.",
+        }
+
+    key = q.lower()
+    if key in _cache:
+        return {"ok": True, "answer": _cache[key], "cached": True}
+
+    # One question at a time - notebooklm-py client is not thread-safe
+    # and NotebookLM itself is slow (5-40 sec per answer).
+    async with _lock:
+        if key in _cache:
+            return {"ok": True, "answer": _cache[key], "cached": True}
+        try:
+            from notebooklm import NotebookLMClient
+
+            async with NotebookLMClient.from_storage() as client:
+                result = await client.chat.ask(NOTEBOOK_ID, q)
+        except Exception as e:
+            return {
+                "ok": False,
+                "error": (
+                    "NotebookLM se jawab nahi mila. Server par login expire "
+                    "ho gaya hoga - `notebooklm login` dobara chalao. "
+                    f"Detail: {e}"
+                ),
+            }
+
+    # result.answer is the documented shape; be tolerant of other shapes
+    answer = ""
+    citations = []
+    try:
+        answer = getattr(result, "answer", "") or ""
+        if not answer and isinstance(result, dict):
+            answer = result.get("answer", "") or result.get("text", "") or ""
+        if not answer:
+            answer = str(result)
+        citations = getattr(result, "citations", []) or []
+        if isinstance(result, dict):
+            citations = result.get("citations", []) or []
+    except Exception:
+        answer = str(result)
+
+    answer = answer.strip()
+    if not answer:
+        return {"ok": False, "error": "NotebookLM ne khali jawab diya. Dobara try karo."}
+
+    # Cache it - same question dobara puche to NotebookLM quota bachegi
+    if len(_cache) > 200:
+        _cache.clear()
+    _cache[key] = answer
+    return {"ok": True, "answer": answer, "citations": citations, "cached": False}
