@@ -32,6 +32,22 @@ NOTEBOOK_ID = os.environ.get(
 # Origin / rate limit. For a public site, put Cloudflare in front later.
 MAX_PER_HOUR_PER_IP = int(os.environ.get("MAX_PER_HOUR_PER_IP", "10"))
 
+# On Render, NOTEBOOKLM_AUTH_JSON holds the full storage_state.json.
+# Write it to the paths notebooklm-py expects so /ask can authenticate.
+_AUTH_JSON = os.environ.get("NOTEBOOKLM_AUTH_JSON", "")
+if _AUTH_JSON:
+    try:
+        _home = os.path.expanduser("~")
+        for _p in (
+            os.path.join(_home, ".notebooklm", "profiles", "default", "storage_state.json"),
+            os.path.join(_home, ".notebooklm", "storage_state.json"),
+        ):
+            os.makedirs(os.path.dirname(_p), exist_ok=True)
+            with open(_p, "w", encoding="utf-8") as _f:
+                _f.write(_AUTH_JSON)
+    except Exception:
+        pass
+
 app = FastAPI(title="Ashoka NotebookLM API")
 
 app.add_middleware(
