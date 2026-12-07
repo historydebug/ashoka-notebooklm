@@ -16,6 +16,7 @@ file (Render Dashboard > Environment > Secret File / env var). Never put
 that file in GitHub.
 """
 import os
+import re
 import time
 import asyncio
 from collections import defaultdict
@@ -63,6 +64,38 @@ class AskRequest(BaseModel):
 _lock = asyncio.Lock()
 _cache = {}
 _hits = defaultdict(list)
+
+def _clean_answer(answer: str) -> str:
+    """Remove NotebookLM's trailing follow-up offer (quiz / summary /
+    'Would you like me to...' line) so the answer ends with the answer."""
+    offer_re = re.compile(
+        r"(would you like|shall i|do you want|can i create|want me to|"
+        r"let me know if|interested in|क्या आप चाहते|क्या मैं|क्या आपको चाहिए|"
+        r"क्या आप चाहेंगे)",
+        re.IGNORECASE,
+    )
+    text = answer.strip()
+    # Repeatedly drop the last block if it is a follow-up offer.
+    for _ in range(3):
+        parts = re.split(r"\n\s*\n", text.strip())
+        if not parts:
+            break
+        last = parts[-1].strip()
+        if offer_re.search(last) or last.startswith(("🧩", "💡", "❓", "🙋")):
+            parts = parts[:-1]
+            text = "\n\n".join(parts).strip()
+            continue
+        # Offer as a single trailing line after a --- separator.
+        lines = text.strip().splitlines()
+        last_line = lines[-1].strip() if lines else ""
+        if offer_re.search(last_line):
+            lines = lines[:-1]
+            text = "\n".join(lines).strip()
+            continue
+        break
+    # Drop a trailing --- left behind after removing the offer.
+    text = re.sub(r"\n\s*---+\s*$", "", text.strip())
+    return text.strip()
 
 def _rate_ok(ip: str) -> bool:
     now = time.time()
@@ -136,6 +169,7 @@ async def ask(req: Request, body: AskRequest):
         answer = str(result)
 
     answer = answer.strip()
+    answer = _clean_answer(answer)
     if not answer:
         return {"ok": False, "error": "खाली जवाब मिला। दोबारा कोशिश करो।"}
 
