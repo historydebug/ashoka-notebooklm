@@ -70,15 +70,15 @@ def health():
 async def ask(req: Request, body: AskRequest):
     q = (body.question or "").strip()
     if not q:
-        return {"ok": False, "error": "Sawal khali hai. Pehle sawal likho."}
+        return {"ok": False, "error": "सवाल खाली है। पहले सवाल लिखो।"}
     if len(q) > 500:
-        return {"ok": False, "error": "Sawal bahut lamba hai. 500 akshar se kam likho."}
+        return {"ok": False, "error": "सवाल बहुत लंबा है। 500 अक्षर से कम लिखो।"}
 
     ip = req.client.host if req.client else "unknown"
     if not _rate_ok(ip):
         return {
             "ok": False,
-            "error": "Aaj ki limit poori ho gayi. Thodi der baad phir try karo.",
+            "error": "आज की सीमा पूरी हो गई। थोड़ी देर बाद फिर कोशिश करो।",
         }
 
     key = q.lower()
@@ -99,9 +99,8 @@ async def ask(req: Request, body: AskRequest):
             return {
                 "ok": False,
                 "error": (
-                    "NotebookLM se jawab nahi mila. Server par login expire "
-                    "ho gaya hoga - `notebooklm login` dobara chalao. "
-                    f"Detail: {e}"
+                    "जवाब नहीं मिला। सर्वर बंद है या लॉगिन खत्म हो गया है। "
+                    "थोड़ी देर बाद दोबारा कोशिश करो।"
                 ),
             }
 
@@ -122,7 +121,7 @@ async def ask(req: Request, body: AskRequest):
 
     answer = answer.strip()
     if not answer:
-        return {"ok": False, "error": "NotebookLM ne khali jawab diya. Dobara try karo."}
+        return {"ok": False, "error": "खाली जवाब मिला। दोबारा कोशिश करो।"}
 
     # Cache it - same question dobara puche to NotebookLM quota bachegi
     if len(_cache) > 200:
